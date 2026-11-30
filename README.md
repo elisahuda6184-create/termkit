@@ -6,10 +6,10 @@ CustomKIMI is official Kimi Code with your own features added on top. The featur
 
 1. Download `termkit-<version>-windows-x64.zip` from the [latest release](../../releases/latest).
 2. Extract it and double-click **`Install.cmd`**.
-3. Paste your CloseRouter key and your 7api key when asked. Press Enter on an empty line to skip either one.
+3. Paste your CloseRouter, 7api and TreeRouter keys when asked. Press Enter on an empty line to skip any one.
 4. Open a new terminal, go to your project and type `kimi`.
 
-No admin rights or Node.js are needed: the zip contains a standalone `kimi.exe` (Kimi Code's native build with the patches below). The installer puts it in `%LOCALAPPDATA%\Programs\termkit`, adds that to your PATH, saves the keys as the user environment variables `CLOSEROUTER_API_KEY` and `SEVENAPI_API_KEY`, creates `%USERPROFILE%\.kimi-code\config.toml` from `config/config.toml.example` (an existing one is kept), and turns off Kimi's auto-update. With only a 7api key, the default model becomes `7api/gpt-6-astra` and the CloseRouter model refresh is switched off so it doesn't warn on every start; adding a CloseRouter key later switches it back on. Run the installer again to change keys (Enter keeps a saved key, `-` removes it). Uninstall with `Uninstall.cmd` or from Settings > Apps > Installed apps. The installer does not ask for an OpenRouter key yet; set `OPENROUTER_API_KEY` as a user environment variable to use the OpenRouter models.
+No admin rights or Node.js are needed: the zip contains a standalone `kimi.exe` (Kimi Code's native build with the patches below). The installer puts it in `%LOCALAPPDATA%\Programs\termkit`, adds that to your PATH, saves the keys as the user environment variables `CLOSEROUTER_API_KEY`, `SEVENAPI_API_KEY` and `TREEROUTER_API_KEY`, creates `%USERPROFILE%\.kimi-code\config.toml` from `config/config.toml.example` (an existing one is kept), and turns off Kimi's auto-update. With only a 7api key, the default model becomes `7api/gpt-6-astra` (or `treerouter/claude-fable-5-2` with only a TreeRouter key) and the CloseRouter model refresh is switched off so it doesn't warn on every start; adding a CloseRouter key later switches it back on. Run the installer again to change keys (Enter keeps a saved key, `-` removes it). Uninstall with `Uninstall.cmd` or from Settings > Apps > Installed apps. The installer does not ask for an OpenRouter key yet; set `OPENROUTER_API_KEY` as a user environment variable to use the OpenRouter models.
 
 The zip is built by GitHub Actions (`.github/workflows/windows-release.yml`) on a Windows runner: it clones the Kimi Code release in `custom/BASE_VERSION`, applies `custom/patches`, builds `kimi.exe`, runs its smoke test and an end-to-end installer test, and publishes the release. It runs on every push to `main` that changes the patches, the base version, the config template or `windows/`, and on demand from the Actions tab.
 
@@ -63,6 +63,7 @@ The zip is built by GitHub Actions (`.github/workflows/windows-release.yml`) on 
 - **Agent dock:** every subagent of the session is listed as a row under the conversation with a status dot (pulsing while it runs, green when done, red when failed), its model, effort, tool count, elapsed time and the tool it is on. `↓` on an empty editor moves into the dock, `↑`/`↓` select a row, `Enter` shows that agent's live conversation in place of the main chat, `Esc` comes back. Finished agents linger 8 seconds. The upstream inline agent card and `/tasks` are unchanged.
 - **Gemini filter retry:** when Gemini answers with `This request was blocked by Gemini's filters…` (as a reply or an error), the agent sends a random "continue" prompt such as `Keep at it, please! Continue where you left off.` and carries on in the same turn, up to 5 times in a row, showing `Warning: Gemini's filter blocked the reply; retrying automatically (1/5) with "…"`. Subagents retry inside their own run. `/settings` → **Gemini filter retry** chooses On (all agents, default), Subagents only, or Off; it is saved as `gemini_filter_retry = true | "subagents" | false` in `config.toml`.
 - **Gemini forwarder model sync:** at every start (and every 6 hours while `kimi web` runs), Kimi queries the Gemini forwarder's `GET /v1/models` endpoint whenever its key is set, updates limits and supported efforts on existing `gemini/*` aliases in place, and adds any new models the forwarder exposes. Set `model_source = "static"` on `[providers.gemini]` to opt out.
+- **TreeRouter provider & model sync:** `https://treerouter.ai/v1` (key from `TREEROUTER_API_KEY`) with `treerouter/claude-fable-5-2` pinned at the top of `/model` alongside `treerouter/claude-fable-5-1` and `treerouter/claude-fable-5`. At every start (and every 6 hours while `kimi web` runs), Kimi queries `GET /v1/models` whenever `TREEROUTER_API_KEY` is set and adds all chat models available to your key (routing Claude models over the native Anthropic Messages API). Set `model_source = "static"` on `[providers.treerouter]` to opt out.
 
 The details for each patch are in `custom/FEATURES.md`.
 
@@ -76,6 +77,7 @@ To store or replace a key, run the matching line in a normal Terminal window. It
 security add-generic-password -U -a "$USER" -s CLOSEROUTER_API_KEY -w
 security add-generic-password -U -a "$USER" -s SEVENAPI_API_KEY -w
 security add-generic-password -U -a "$USER" -s OPENROUTER_API_KEY -w
+security add-generic-password -U -a "$USER" -s TREEROUTER_API_KEY -w
 security add-generic-password -U -a "$USER" -s OPENROUTER_MANAGEMENT_KEY -w   # optional, for the footer balance
 ```
 
@@ -149,4 +151,4 @@ Do not copy Kimi session history, logs or credentials between computers.
 
 ## Security
 
-Keep API keys (`CLOSEROUTER_API_KEY`, `SEVENAPI_API_KEY`, `OPENROUTER_API_KEY`, `OPENROUTER_MANAGEMENT_KEY`) in the Keychain or the operating system environment only. Never put them in `config.toml`, the template, this folder, or a bundle. `api_key_env` must be the variable's **name**, never the key itself.
+Keep API keys (`CLOSEROUTER_API_KEY`, `SEVENAPI_API_KEY`, `OPENROUTER_API_KEY`, `TREEROUTER_API_KEY`, `OPENROUTER_MANAGEMENT_KEY`) in the Keychain or the operating system environment only. Never put them in `config.toml`, the template, this folder, or a bundle. `api_key_env` must be the variable's **name**, never the key itself.

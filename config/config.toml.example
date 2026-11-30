@@ -2,6 +2,17 @@ default_model = "closerouter/openai-gpt-6-astra"
 default_permission_mode = "auto"
 telemetry = false  # do not send usage telemetry to Moonshot (telemetry-logs.kimi.com)
 
+# TreeRouter (https://treerouter.ai). The key is read from TREEROUTER_API_KEY.
+# At every start (and every 6 hours while `kimi web` runs), Kimi syncs the chat
+# models exposed by GET /v1/models for your key (routing Claude models over the
+# native Anthropic Messages API) and pins Claude Fable 5.2 at the top of /model.
+# Set model_source = "static" on [providers.treerouter] to opt out.
+
+[providers.treerouter]
+type = "openai"
+base_url = "https://treerouter.ai/v1"
+api_key_env = "TREEROUTER_API_KEY"
+
 [providers.closerouter]
 type = "openai"
 base_url = "https://api.closerouter.dev/v1"
@@ -11,6 +22,42 @@ api_key_env = "CLOSEROUTER_API_KEY"
 type = "anthropic"
 base_url = "https://api.closerouter.dev"
 api_key_env = "CLOSEROUTER_API_KEY"
+
+[models."treerouter/claude-fable-5-2"]
+provider = "treerouter"
+protocol = "anthropic"
+model = "claude-fable-5-2"
+display_name = "Claude Fable 5.2 (TreeRouter)"
+max_context_size = 1000000
+max_output_size = 128000
+capabilities = [ "tool_use", "image_in", "thinking", "always_thinking" ]
+support_efforts = [ "low", "medium", "high", "xhigh", "max" ]
+default_effort = "high"
+adaptive_thinking = true
+
+[models."treerouter/claude-fable-5-1"]
+provider = "treerouter"
+protocol = "anthropic"
+model = "claude-fable-5-1"
+display_name = "Claude Fable 5.1 (TreeRouter)"
+max_context_size = 1000000
+max_output_size = 128000
+capabilities = [ "tool_use", "image_in", "thinking", "always_thinking" ]
+support_efforts = [ "low", "medium", "high", "xhigh", "max" ]
+default_effort = "high"
+adaptive_thinking = true
+
+[models."treerouter/claude-fable-5"]
+provider = "treerouter"
+protocol = "anthropic"
+model = "claude-fable-5"
+display_name = "Claude Fable 5 (TreeRouter)"
+max_context_size = 1000000
+max_output_size = 128000
+capabilities = [ "tool_use", "image_in", "thinking", "always_thinking" ]
+support_efforts = [ "low", "medium", "high", "xhigh", "max" ]
+default_effort = "high"
+adaptive_thinking = true
 
 # CloseRouter limits and reasoning efforts are refreshed from CloseRouter
 # (GET /v1/models and /v1/models/{author}/{model}/endpoints) when Kimi starts

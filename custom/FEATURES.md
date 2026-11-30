@@ -407,6 +407,23 @@ When Kimi starts (and every 6 hours while `kimi web` runs), any configured Gemin
 
 Tests: oauth `test/gemini-forwarder.test.ts` (`geminiForwarderModelsUrl`, `isGeminiForwarderProvider`, `groupGeminiForwarderModels`, `refreshGeminiForwarderModels`, idempotency, unset key skip, `model_source = "static"`, key redaction, `[secondary_model]` conflict, and `refreshProviderModels` integration).
 
+## 18. TreeRouter model sync and Fable 5.2 pinning (`0017-…`)
+
+When Kimi starts (and every 6 hours while `kimi web` runs), any configured TreeRouter provider (`[providers.treerouter]`, `base_url = "https://treerouter.ai/v1"`, `api_key_env = "TREEROUTER_API_KEY"`) is synced against its `GET <base_url>/models` endpoint so Kimi imports every chat model the key has access to, while pinning `treerouter/claude-fable-5-2` at the top of `/model`.
+
+- `packages/oauth/src/treerouter.ts`: `refreshTreeRouterModels(host, config, options)`.
+  - **Which providers:** providers whose `api_key_env` is `TREEROUTER_API_KEY`, whose provider id contains `treerouter` (case-insensitive), or whose `base_url` host is `treerouter.ai` / `treerouter.com`. Skipped: `model_source = "static"`, registry `source`, `oauth`, and `__kimi_env`. When `TREEROUTER_API_KEY` is unset or blank, the provider is skipped silently (no startup warning).
+  - **Filtering & protocol routing:** filters out non-chat endpoints (image/video generation, embeddings, TTS, whisper, realtime). Claude models (or entries listing `anthropic` in `supported_endpoint_types`) get `protocol = "anthropic"` (when the provider is `openai`), `adaptive_thinking = true` on Claude 4.6+ / 5.x, and `1M` context / `128k` output on Claude Fable 5.x and 5.x models; OpenAI-compatible chat models inherit the provider's `openai` protocol.
+  - **Ordering & pinning:** sorts Fable models first (`claude-fable-5-2`, `claude-fable-5-1`, `claude-fable-5`), then other Claude families, then other chat models, and places the `claude-fable-5-2` alias first when saving `models`. Existing aliases are preserved without duplicating or deleting.
+  - **Security & hygiene:** control characters in keys are refused, redirects are rejected (`redirect: 'error'`), timeouts match CloseRouter/OpenRouter (10 s response / 30 s total), and the key is redacted from all error messages. Re-reads config before writing and reports `unchanged` when nothing changed.
+- `packages/oauth/src/refreshProviderModels.ts`: branch 1.8 runs right after the Gemini forwarder for `scope === 'all'`, isolated in its own `try/catch`.
+- `apps/kimi-code/src/tui/components/dialogs/model-selector.ts`, `tabbed-model-selector.ts`: `orderModelsForPicker()` pins `treerouter/claude-fable-5-2` at the top of both the `All` tab and the `treerouter` tab (and orders the `treerouter` tab first) regardless of where the entry sits in `config.toml`.
+- `apps/kimi-code/vitest.config.ts`: blanks `TREEROUTER_API_KEY` like the other provider keys.
+
+Not a patch: `[providers.treerouter]` and the starter Fable aliases (`treerouter/claude-fable-5-2`, `treerouter/claude-fable-5-1`, `treerouter/claude-fable-5`) are plain configuration in `config/config.toml.example`, `scripts/kimi-launcher.sh` exports `TREEROUTER_API_KEY` from the Keychain, and `windows/setup.ps1` optionally prompts for and stores `TREEROUTER_API_KEY`.
+
+Tests: oauth `test/treerouter.test.ts` (`treeRouterModelsUrl`, `isTreeRouterProvider`, `isTreeRouterChatModel`, `parseTreeRouterCatalog`, `buildTreeRouterAlias`, `refreshTreeRouterModels`, idempotency, unset key skip, `model_source = "static"`, key redaction, and `refreshProviderModels` integration); apps/kimi-code `test/tui/components/dialogs/model-selector.test.ts` (Fable 5.2 pinning).
+
 ## When a patch conflicts
 
 `update.sh` stops, leaves the new release in `source.next` with the patch half-applied, and keeps your current `kimi` running.

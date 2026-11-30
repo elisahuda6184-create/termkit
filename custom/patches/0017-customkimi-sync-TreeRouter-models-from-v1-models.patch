@@ -1,0 +1,1186 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: CustomKIMI <customkimi@localhost>
+Date: Mon, 30 Nov 2026 15:00:00 +0700
+Subject: [PATCH 17/17] customkimi: sync TreeRouter models from /v1/models and pin Fable 5.2
+
+---
+ .../src/tui/components/dialogs/model-selector.ts   |  26 +-
+ .../components/dialogs/tabbed-model-selector.ts    |   3 +-
+ .../tui/components/dialogs/model-selector.test.ts  |  36 ++
+ apps/kimi-code/vitest.config.ts                    |   1 +
+ packages/oauth/src/refreshProviderModels.ts        |  26 +
+ packages/oauth/src/treerouter.ts                   | 591 +++++++++++++++++++++
+ packages/oauth/test/treerouter.test.ts             | 399 ++++++++++++++
+ 7 files changed, 1080 insertions(+), 2 deletions(-)
+
+diff --git a/apps/kimi-code/src/tui/components/dialogs/model-selector.ts b/apps/kimi-code/src/tui/components/dialogs/model-selector.ts
+index d54702aee6022432d6fcb29f277cd0d245d9a204..810c3413d9e57a93e7af28cf3dae8c077b352d70 100644
+--- a/apps/kimi-code/src/tui/components/dialogs/model-selector.ts
++++ b/apps/kimi-code/src/tui/components/dialogs/model-selector.ts
+@@ -73,8 +73,32 @@ export interface ModelSelectorOptions {
+   readonly onCancel: () => void;
+ }
+ 
++export function isPinnedTopModel(alias: string, model: ModelAlias): boolean {
++  const isTreeRouter =
++    model.provider.toLowerCase() === 'treerouter' || alias.toLowerCase().startsWith('treerouter/');
++  if (!isTreeRouter) return false;
++  const wireName = (model.model ?? '').toLowerCase();
++  return wireName === 'claude-fable-5-2' || alias.toLowerCase() === 'treerouter/claude-fable-5-2';
++}
++
++export function orderModelsForPicker(
++  models: Record<string, ModelAlias>,
++): Array<readonly [string, ModelAlias]> {
++  const pinned: Array<readonly [string, ModelAlias]> = [];
++  const rest: Array<readonly [string, ModelAlias]> = [];
++  for (const entry of Object.entries(models)) {
++    const effective = effectiveModelAlias(entry[1]);
++    if (isPinnedTopModel(entry[0], effective)) {
++      pinned.push(entry);
++    } else {
++      rest.push(entry);
++    }
++  }
++  return [...pinned, ...rest];
++}
++
+ function createModelChoices(models: Record<string, ModelAlias>): readonly ModelChoice[] {
+-  return Object.entries(models).map(([alias, cfg]) => {
++  return orderModelsForPicker(models).map(([alias, cfg]) => {
+     const effective = effectiveModelAlias(cfg);
+     const name = modelDisplayName(alias, effective);
+     const provider = providerDisplayName(effective.provider);
+diff --git a/apps/kimi-code/src/tui/components/dialogs/tabbed-model-selector.ts b/apps/kimi-code/src/tui/components/dialogs/tabbed-model-selector.ts
+index 79a5153e587e39fd642edb17e684420661780b29..8f068924cf28370731b30b68061265fdee8bb599 100644
+--- a/apps/kimi-code/src/tui/components/dialogs/tabbed-model-selector.ts
++++ b/apps/kimi-code/src/tui/components/dialogs/tabbed-model-selector.ts
+@@ -12,6 +12,7 @@ import { renderTabStrip } from '#/tui/utils/tab-strip';
+ 
+ import {
+   ModelSelectorComponent,
++  orderModelsForPicker,
+   providerDisplayName,
+   type ModelSelection,
+   type ModelSelectorOptions,
+@@ -111,7 +112,7 @@ export class TabbedModelSelectorComponent extends Container implements Focusable
+ }
+ 
+ function buildTabs(opts: TabbedModelSelectorOptions): readonly ModelTab[] {
+-  const entries = Object.entries(opts.models);
++  const entries = orderModelsForPicker(opts.models);
+   const providerIds: string[] = [];
+   const seen = new Set<string>();
+   for (const [, model] of entries) {
+diff --git a/apps/kimi-code/test/tui/components/dialogs/model-selector.test.ts b/apps/kimi-code/test/tui/components/dialogs/model-selector.test.ts
+index e8ea28c75cc601aa1f77b96d9a8dac7a8d6b8d13..6593838555432f413401e42eacf4101505f5259a 100644
+--- a/apps/kimi-code/test/tui/components/dialogs/model-selector.test.ts
++++ b/apps/kimi-code/test/tui/components/dialogs/model-selector.test.ts
+@@ -588,4 +588,40 @@ describe('ModelSelectorComponent overrides', () => {
+     expect(out).toContain('High');
+     expect(out).not.toContain('Max');
+   });
++
++  it('pins treerouter/claude-fable-5-2 at the top of the model list', () => {
++    const picker = new ModelSelectorComponent({
++      models: {
++        'closerouter/gpt-6': {
++          provider: 'closerouter',
++          model: 'openai/gpt-6',
++          displayName: 'GPT-6',
++          maxContextSize: 1_000_000,
++        } as unknown as ModelAlias,
++        'treerouter/claude-fable-5-1': {
++          provider: 'treerouter',
++          model: 'claude-fable-5-1',
++          displayName: 'Claude Fable 5.1 (TreeRouter)',
++          maxContextSize: 1_000_000,
++        } as unknown as ModelAlias,
++        'treerouter/claude-fable-5-2': {
++          provider: 'treerouter',
++          model: 'claude-fable-5-2',
++          displayName: 'Claude Fable 5.2 (TreeRouter)',
++          maxContextSize: 1_000_000,
++        } as unknown as ModelAlias,
++      },
++      currentValue: 'closerouter/gpt-6',
++      currentThinkingEffort: 'high',
++      onSelect: vi.fn(),
++      onCancel: vi.fn(),
++    });
++
++    const out = text(picker);
++    expect(out.indexOf('Claude Fable 5.2 (TreeRouter)')).toBeGreaterThan(-1);
++    expect(out.indexOf('Claude Fable 5.2 (TreeRouter)')).toBeLessThan(out.indexOf('GPT-6'));
++    expect(out.indexOf('Claude Fable 5.2 (TreeRouter)')).toBeLessThan(
++      out.indexOf('Claude Fable 5.1 (TreeRouter)'),
++    );
++  });
+ });
+diff --git a/apps/kimi-code/vitest.config.ts b/apps/kimi-code/vitest.config.ts
+index 3ae773d21203dc249cf18667e083ccd304e6e00c..a170e2b9c21b24e4edd699df6042c9acb24eb1d9 100644
+--- a/apps/kimi-code/vitest.config.ts
++++ b/apps/kimi-code/vitest.config.ts
+@@ -23,6 +23,7 @@ export default defineConfig({
+       OPENROUTER_MANAGEMENT_KEY: '',
+       MUSE_FORWARDER_KEY: '',
+       GEMINI_FORWARDER_KEY: '',
++      TREEROUTER_API_KEY: '',
+     },
+     include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
+   },
+diff --git a/packages/oauth/src/refreshProviderModels.ts b/packages/oauth/src/refreshProviderModels.ts
+index e72e0db4bad04be990f023f92b45fe0c9a027a05..fa459ddb033952c9417648332ea1c4b4f40956a6 100644
+--- a/packages/oauth/src/refreshProviderModels.ts
++++ b/packages/oauth/src/refreshProviderModels.ts
+@@ -14,6 +14,10 @@ import {
+   refreshGeminiForwarderModels,
+   type GeminiForwarderProviderChange,
+ } from './gemini-forwarder';
++import {
++  refreshTreeRouterModels,
++  type TreeRouterProviderChange,
++} from './treerouter';
+ import {
+   applyManagedApiKeyProviderModels,
+   applyManagedKimiCodeConfig,
+@@ -417,6 +421,15 @@ function geminiForwarderChange({
+   };
+ }
+ 
++function treeRouterChange({ providerId, added }: TreeRouterProviderChange): ProviderChange {
++  return {
++    providerId,
++    providerName: providerId,
++    added,
++    removed: 0,
++  };
++}
++
+ export async function refreshProviderModels(
+   host: RefreshProviderHost,
+   options: RefreshProviderOptions = {},
+@@ -549,6 +562,19 @@ export async function refreshProviderModels(
+     });
+   }
+ 
++  try {
++    const treeRouter = await refreshTreeRouterModels(host, config, { providerId: targetId });
++    config = treeRouter.config;
++    changed.push(...treeRouter.changed.map(treeRouterChange));
++    unchanged.push(...treeRouter.unchanged);
++    failed.push(...treeRouter.failed);
++  } catch (error) {
++    failed.push({
++      provider: targetId ?? 'treerouter',
++      reason: error instanceof Error ? error.message : String(error),
++    });
++  }
++
+   const openPlatformIds = Object.keys(config.providers).filter((id) => {
+     if (!isOpenPlatformId(id)) return false;
+     const provider = readProvider(config, id);
+diff --git a/packages/oauth/src/treerouter.ts b/packages/oauth/src/treerouter.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7e6128cccddab9918db6e25921c86b2ede63fae8
+--- /dev/null
++++ b/packages/oauth/src/treerouter.ts
+@@ -0,0 +1,591 @@
++import type { ManagedKimiConfigShape } from './managed-kimi-code';
++import { readApiErrorMessage } from './api-error';
++import {
++  ENDPOINT_TYPE_BY_PROTOCOL,
++  ENV_OVERLAY_PREFIX,
++  FailureLog,
++  errorMessage,
++  positiveInteger,
++  type CloseRouterRefreshHost,
++} from './closerouter';
++import { declaredProviderCredential, nonEmptyString } from './provider-credential';
++import { isRecord } from './utils';
++
++export const TREEROUTER_API_KEY_ENV = 'TREEROUTER_API_KEY';
++export const PINNED_FABLE_MODEL_ID = 'claude-fable-5-2';
++
++const TREEROUTER_HOSTS = new Set(['treerouter.ai', 'treerouter.com']);
++const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
++const DEFAULT_DEADLINE_MS = 30_000;
++const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
++const CHAT_ENDPOINT_TYPES = new Set(['anthropic', 'openai', 'openai-response']);
++const NON_CHAT_MODEL_RE =
++  /(?:^|[-_/])(embedding|whisper|tts|realtime|sora|dall-e|image|video|imagine|nano-banana)(?:$|[-_./])/i;
++
++export interface TreeRouterRefreshOptions {
++  readonly providerId?: string;
++  readonly requestTimeoutMs?: number;
++  readonly deadlineMs?: number;
++  readonly fetchImpl?: typeof fetch;
++  readonly env?: Readonly<Record<string, string | undefined>>;
++}
++
++export interface TreeRouterProviderChange {
++  readonly providerId: string;
++  readonly added: number;
++}
++
++export interface TreeRouterRefreshResult {
++  readonly config: ManagedKimiConfigShape;
++  readonly changed: ReadonlyArray<TreeRouterProviderChange>;
++  readonly unchanged: readonly string[];
++  readonly failed: ReadonlyArray<{ readonly provider: string; readonly reason: string }>;
++}
++
++export interface TreeRouterCatalogEntry {
++  readonly id: string;
++  readonly supportedEndpointTypes: readonly string[];
++  readonly maxContextSize?: number;
++  readonly maxOutputSize?: number;
++}
++
++interface TreeRouterProviderTarget {
++  readonly providerId: string;
++  readonly providerProtocol: string;
++  readonly modelsUrl: string;
++  readonly apiKey: string;
++}
++
++export function treeRouterModelsUrl(baseUrl: unknown): string | undefined {
++  const value = nonEmptyString(baseUrl);
++  if (value === undefined) return undefined;
++  let url: URL;
++  try {
++    url = new URL(value);
++  } catch {
++    return undefined;
++  }
++  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
++  if (url.search !== '' || url.hash !== '') return undefined;
++  const pathname = url.pathname.replace(/\/+$/, '');
++  if (pathname === '') return `${url.origin}/v1/models`;
++  return `${url.origin}${pathname}/models`;
++}
++
++export function isTreeRouterProvider(
++  providerId: string,
++  provider: Record<string, unknown>,
++): boolean {
++  const apiKeyEnv = nonEmptyString(provider['apiKeyEnv']);
++  if (apiKeyEnv === TREEROUTER_API_KEY_ENV) return true;
++  if (providerId.toLowerCase().includes('treerouter')) return true;
++  const baseUrl = nonEmptyString(provider['baseUrl']);
++  if (baseUrl === undefined) return false;
++  try {
++    return TREEROUTER_HOSTS.has(new URL(baseUrl).hostname.toLowerCase());
++  } catch {
++    return false;
++  }
++}
++
++export function isTreeRouterChatModel(
++  id: string,
++  supportedEndpointTypes: readonly string[] = [],
++): boolean {
++  if (
++    supportedEndpointTypes.length > 0 &&
++    !supportedEndpointTypes.some((endpoint) => CHAT_ENDPOINT_TYPES.has(endpoint.toLowerCase()))
++  ) {
++    return false;
++  }
++  return !NON_CHAT_MODEL_RE.test(id);
++}
++
++export function formatTreeRouterDisplayName(id: string): string {
++  const lower = id.toLowerCase();
++  const claude =
++    /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?(?:-(\d{8}))?(-thinking)?$/.exec(lower);
++  if (claude !== null) {
++    const family = claude[1]!.charAt(0).toUpperCase() + claude[1]!.slice(1);
++    const version = claude[3] !== undefined ? `${claude[2]!}.${claude[3]!}` : claude[2]!;
++    const date = claude[4] !== undefined ? ` ${claude[4]!}` : '';
++    const thinking = claude[5] !== undefined ? ' Thinking' : '';
++    return `Claude ${family} ${version}${date}${thinking} (TreeRouter)`;
++  }
++
++  const words = id.split('-').map((segment, index) => {
++    const segLower = segment.toLowerCase();
++    if (index === 0 && segLower === 'gpt') return 'GPT';
++    if (index === 0 && segLower === 'deepseek') return 'DeepSeek';
++    if (index === 0 && segLower === 'kimi') return 'Kimi';
++    if (index === 0 && segLower === 'gemini') return 'Gemini';
++    if (index === 0 && segLower === 'grok') return 'Grok';
++    if (index === 0 && segLower === 'glm') return 'GLM';
++    if (/^v\d/.test(segLower) || /^k\d/.test(segLower)) return segment.toUpperCase();
++    if (/^\d/.test(segment)) return segment;
++    return segment.charAt(0).toUpperCase() + segment.slice(1);
++  });
++  const joined =
++    words.length >= 2 && (words[0] === 'GPT' || words[0] === 'GLM')
++      ? `${words[0]!}-${words.slice(1).join(' ')}`
++      : words.join(' ');
++  return `${joined} (TreeRouter)`;
++}
++
++export function sortTreeRouterEntries(
++  entries: readonly TreeRouterCatalogEntry[],
++): TreeRouterCatalogEntry[] {
++  return [...entries].sort((a, b) => {
++    const rankDiff = entrySortRank(a.id) - entrySortRank(b.id);
++    if (rankDiff !== 0) return rankDiff;
++    const versionDiff = compareDescVersion(a.id, b.id);
++    if (versionDiff !== 0) return versionDiff;
++    return a.id.localeCompare(b.id);
++  });
++}
++
++function entrySortRank(id: string): number {
++  const lower = id.toLowerCase();
++  if (lower === PINNED_FABLE_MODEL_ID) return 0;
++  if (lower.startsWith('claude-fable')) return 1;
++  if (lower.startsWith('claude-opus')) return 2;
++  if (lower.startsWith('claude-sonnet')) return 3;
++  if (lower.startsWith('claude-haiku')) return 4;
++  if (lower.startsWith('claude-')) return 5;
++  return 6;
++}
++
++function compareDescVersion(a: string, b: string): number {
++  const verA = extractVersionTuple(a);
++  const verB = extractVersionTuple(b);
++  if (verA === undefined || verB === undefined) return 0;
++  if (verA[0] !== verB[0]) return verB[0] - verA[0];
++  if (verA[1] !== verB[1]) return verB[1] - verA[1];
++  return 0;
++}
++
++function extractVersionTuple(id: string): readonly [number, number] | undefined {
++  const match = /-(\d+)(?:[-.](\d+))?(?=$|-)/.exec(id.toLowerCase());
++  if (match === null) return undefined;
++  return [Number.parseInt(match[1]!, 10), match[2] !== undefined ? Number.parseInt(match[2]!, 10) : 0];
++}
++
++function isClaudeModel(id: string): boolean {
++  return id.toLowerCase().startsWith('claude-');
++}
++
++function defaultModelProfile(id: string): {
++  readonly maxContextSize: number;
++  readonly maxOutputSize: number;
++  readonly capabilities: readonly string[];
++  readonly supportEfforts?: readonly string[];
++  readonly defaultEffort?: string;
++  readonly adaptiveThinking?: boolean;
++} {
++  const lower = id.toLowerCase();
++  if (lower.startsWith('claude-fable-5')) {
++    return {
++      maxContextSize: 1_000_000,
++      maxOutputSize: 128_000,
++      capabilities: ['tool_use', 'image_in', 'thinking', 'always_thinking'],
++      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
++      defaultEffort: 'high',
++      adaptiveThinking: true,
++    };
++  }
++  if (/^claude-(?:opus|sonnet|haiku)-5/.test(lower) || /^claude-opus-4-[78]/.test(lower)) {
++    return {
++      maxContextSize: 1_000_000,
++      maxOutputSize: 128_000,
++      capabilities: ['tool_use', 'image_in', 'thinking'],
++      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
++      defaultEffort: 'high',
++      adaptiveThinking: true,
++    };
++  }
++  if (/^claude-(?:opus|sonnet)-4-6/.test(lower)) {
++    return {
++      maxContextSize: 1_000_000,
++      maxOutputSize: 128_000,
++      capabilities: ['tool_use', 'image_in', 'thinking'],
++      supportEfforts: ['low', 'medium', 'high', 'max'],
++      defaultEffort: 'high',
++      adaptiveThinking: true,
++    };
++  }
++  if (lower.startsWith('claude-')) {
++    return {
++      maxContextSize: 200_000,
++      maxOutputSize: 64_000,
++      capabilities: ['tool_use', 'image_in', 'thinking'],
++      supportEfforts: ['low', 'medium', 'high'],
++      defaultEffort: 'high',
++    };
++  }
++  if (/^gpt-(?:6|5\.[56])/.test(lower)) {
++    return {
++      maxContextSize: 1_000_000,
++      maxOutputSize: 128_000,
++      capabilities: ['tool_use', 'image_in', 'thinking'],
++    };
++  }
++  if (lower.startsWith('gpt-5')) {
++    return {
++      maxContextSize: 400_000,
++      maxOutputSize: 128_000,
++      capabilities: ['tool_use', 'image_in', 'thinking'],
++    };
++  }
++  if (lower.startsWith('gpt-4.1')) {
++    return {
++      maxContextSize: 1_047_576,
++      maxOutputSize: 32_768,
++      capabilities: ['tool_use', 'image_in'],
++    };
++  }
++  if (lower.startsWith('gpt-4o')) {
++    return {
++      maxContextSize: 128_000,
++      maxOutputSize: 16_384,
++      capabilities: ['tool_use', 'image_in'],
++    };
++  }
++  if (lower.startsWith('o4-')) {
++    return {
++      maxContextSize: 200_000,
++      maxOutputSize: 100_000,
++      capabilities: ['tool_use', 'image_in', 'thinking'],
++    };
++  }
++  if (lower.startsWith('gemini-')) {
++    return {
++      maxContextSize: 1_048_576,
++      maxOutputSize: 65_536,
++      capabilities: ['tool_use', 'image_in'],
++    };
++  }
++  if (lower.startsWith('deepseek-')) {
++    return {
++      maxContextSize: 1_000_000,
++      maxOutputSize: 65_536,
++      capabilities: ['tool_use', 'thinking'],
++    };
++  }
++  if (lower.startsWith('kimi-k3')) {
++    return {
++      maxContextSize: 1_000_000,
++      maxOutputSize: 65_536,
++      capabilities: ['tool_use', 'thinking'],
++    };
++  }
++  if (lower.startsWith('kimi-')) {
++    return {
++      maxContextSize: 262_144,
++      maxOutputSize: 32_768,
++      capabilities: ['tool_use', 'thinking'],
++    };
++  }
++  if (lower.startsWith('grok-')) {
++    return {
++      maxContextSize: 256_000,
++      maxOutputSize: 65_536,
++      capabilities: ['tool_use', 'image_in'],
++    };
++  }
++  return {
++    maxContextSize: 200_000,
++    maxOutputSize: 32_768,
++    capabilities: ['tool_use'],
++  };
++}
++
++export function buildTreeRouterAlias(
++  providerId: string,
++  providerProtocol: string,
++  entry: TreeRouterCatalogEntry,
++): Record<string, unknown> {
++  const profile = defaultModelProfile(entry.id);
++  const useAnthropic =
++    isClaudeModel(entry.id) ||
++    entry.supportedEndpointTypes.some((endpoint) => endpoint.toLowerCase() === 'anthropic');
++  const alias: Record<string, unknown> = {
++    provider: providerId,
++    ...(useAnthropic && providerProtocol !== 'anthropic' ? { protocol: 'anthropic' } : {}),
++    model: entry.id,
++    displayName: formatTreeRouterDisplayName(entry.id),
++    maxContextSize: entry.maxContextSize ?? profile.maxContextSize,
++    maxOutputSize: entry.maxOutputSize ?? profile.maxOutputSize,
++    capabilities: [...profile.capabilities],
++  };
++  if (profile.supportEfforts !== undefined) alias['supportEfforts'] = [...profile.supportEfforts];
++  if (profile.defaultEffort !== undefined) alias['defaultEffort'] = profile.defaultEffort;
++  if (profile.adaptiveThinking === true) alias['adaptiveThinking'] = true;
++  return alias;
++}
++
++export function parseTreeRouterCatalog(entries: readonly unknown[]): TreeRouterCatalogEntry[] {
++  const seen = new Set<string>();
++  const parsed: TreeRouterCatalogEntry[] = [];
++  for (const raw of entries) {
++    if (!isRecord(raw)) continue;
++    const id = nonEmptyString(raw['id']);
++    if (id === undefined || seen.has(id)) continue;
++    const rawEndpoints = Array.isArray(raw['supported_endpoint_types'])
++      ? raw['supported_endpoint_types'].filter(
++          (item): item is string => typeof item === 'string' && item.trim().length > 0,
++        )
++      : [];
++    if (!isTreeRouterChatModel(id, rawEndpoints)) continue;
++    seen.add(id);
++    parsed.push({
++      id,
++      supportedEndpointTypes: rawEndpoints,
++      maxContextSize: positiveInteger(raw['max_context']) ?? positiveInteger(raw['context_length']),
++      maxOutputSize:
++        positiveInteger(raw['max_output']) ?? positiveInteger(raw['max_output_tokens']),
++    });
++  }
++  return sortTreeRouterEntries(parsed);
++}
++
++export async function refreshTreeRouterModels(
++  host: CloseRouterRefreshHost,
++  config: ManagedKimiConfigShape,
++  options: TreeRouterRefreshOptions = {},
++): Promise<TreeRouterRefreshResult> {
++  const env = options.env ?? process.env;
++  const failures = new FailureLog();
++  const targets = treeRouterTargets(config, options.providerId, env, failures);
++  if (targets.length === 0) {
++    return { config, changed: [], unchanged: [], failed: failures.list() };
++  }
++
++  const fetched = new Map<string, TreeRouterCatalogEntry[]>();
++  for (const target of targets) {
++    try {
++      const rawEntries = await fetchCatalog(target.modelsUrl, target.apiKey, host.userAgent, options);
++      const parsed = parseTreeRouterCatalog(rawEntries).filter(
++        (entry) =>
++          target.providerProtocol !== 'anthropic' ||
++          isClaudeModel(entry.id) ||
++          entry.supportedEndpointTypes.some((endpoint) => endpoint.toLowerCase() === 'anthropic'),
++      );
++      if (parsed.length === 0) continue;
++      fetched.set(target.providerId, parsed);
++    } catch (error) {
++      failures.add(
++        target.providerId,
++        `TreeRouter model catalog request failed (${errorMessage(error)}); keeping the previous models.`,
++      );
++    }
++  }
++
++  if (fetched.size === 0) {
++    return { config, changed: [], unchanged: [], failed: failures.list() };
++  }
++
++  let fresh: ManagedKimiConfigShape;
++  try {
++    fresh = await host.getConfig();
++  } catch (error) {
++    for (const providerId of fetched.keys()) {
++      failures.add(
++        providerId,
++        `Could not re-read the config after the TreeRouter request: ${errorMessage(error)}`,
++      );
++    }
++    return { config, changed: [], unchanged: [], failed: failures.list() };
++  }
++
++  const next = structuredClone(fresh);
++  if (!isRecord(next.models)) next.models = {};
++  const changed = new Map<string, TreeRouterProviderChange>();
++  const seen = new Set<string>();
++  let pinnedAlias: string | undefined;
++
++  for (const target of targets) {
++    const entries = fetched.get(target.providerId);
++    if (entries === undefined) continue;
++    const provider = fresh.providers[target.providerId];
++    if (!isRecord(provider) || provider['modelSource'] === 'static') continue;
++    seen.add(target.providerId);
++
++    const existing = existingProviderModelIds(fresh, target.providerId);
++    let added = 0;
++
++    for (const entry of entries) {
++      const existingAlias = existing.get(entry.id);
++      if (existingAlias !== undefined) {
++        if (entry.id.toLowerCase() === PINNED_FABLE_MODEL_ID && pinnedAlias === undefined) {
++          pinnedAlias = existingAlias;
++        }
++        continue;
++      }
++      const alias = `${target.providerId}/${entry.id}`;
++      if (alias in next.models) continue;
++      next.models[alias] = buildTreeRouterAlias(
++        target.providerId,
++        target.providerProtocol,
++        entry,
++      ) as never;
++      added += 1;
++      if (entry.id.toLowerCase() === PINNED_FABLE_MODEL_ID && pinnedAlias === undefined) {
++        pinnedAlias = alias;
++      }
++    }
++
++    if (added > 0) {
++      changed.set(target.providerId, { providerId: target.providerId, added });
++    }
++  }
++
++  const failed = failures.list();
++  const unchanged = [...seen].filter(
++    (providerId) =>
++      !changed.has(providerId) && !failed.some((failure) => failure.provider === providerId),
++  );
++  if (changed.size === 0) return { config: fresh, changed: [], unchanged, failed };
++
++  const orderedModels =
++    pinnedAlias !== undefined && pinnedAlias in next.models
++      ? pinAliasFirst(next.models, pinnedAlias)
++      : next.models;
++
++  try {
++    const written = await host.setConfig({ models: orderedModels } as ManagedKimiConfigShape);
++    return { config: written, changed: [...changed.values()], unchanged, failed };
++  } catch (error) {
++    for (const providerId of changed.keys()) {
++      failures.add(
++        providerId,
++        `Could not save the refreshed TreeRouter models: ${errorMessage(error)}`,
++      );
++    }
++    return { config: fresh, changed: [], unchanged, failed: failures.list() };
++  }
++}
++
++function pinAliasFirst<T extends Record<string, unknown>>(models: T, pinnedAlias: string): T {
++  const entries = Object.entries(models);
++  const pinned = entries.find(([alias]) => alias === pinnedAlias);
++  if (pinned === undefined) return models;
++  const reordered: Record<string, unknown> = { [pinned[0]]: pinned[1] };
++  for (const [alias, value] of entries) {
++    if (alias !== pinnedAlias) reordered[alias] = value;
++  }
++  return reordered as T;
++}
++
++function treeRouterTargets(
++  config: ManagedKimiConfigShape,
++  providerIdFilter: string | undefined,
++  env: Readonly<Record<string, string | undefined>>,
++  failures: FailureLog,
++): TreeRouterProviderTarget[] {
++  const targets: TreeRouterProviderTarget[] = [];
++  for (const [providerId, provider] of Object.entries(config.providers)) {
++    if (providerId.startsWith(ENV_OVERLAY_PREFIX)) continue;
++    if (providerIdFilter !== undefined && providerId !== providerIdFilter) continue;
++    if (!isRecord(provider)) continue;
++    if (provider['modelSource'] === 'static') continue;
++    if (provider['source'] !== undefined || provider['oauth'] !== undefined) continue;
++    if (!isTreeRouterProvider(providerId, provider)) continue;
++    const providerProtocol = nonEmptyString(provider['type']) ?? 'openai';
++    if (ENDPOINT_TYPE_BY_PROTOCOL[providerProtocol] === undefined) continue;
++    const modelsUrl = treeRouterModelsUrl(provider['baseUrl']);
++    if (modelsUrl === undefined) continue;
++    const declared = declaredProviderCredential(provider, providerId);
++    if (declared.kind === 'conflict') {
++      failures.add(providerId, declared.message);
++      continue;
++    }
++    let apiKey: string | undefined;
++    if (declared.kind === 'inline') {
++      apiKey = declared.apiKey;
++    } else if (declared.kind === 'env') {
++      apiKey = nonEmptyString(env[declared.apiKeyEnv]);
++    }
++    if (apiKey === undefined) continue;
++    targets.push({ providerId, providerProtocol, modelsUrl, apiKey });
++  }
++  return targets;
++}
++
++function existingProviderModelIds(
++  config: ManagedKimiConfigShape,
++  providerId: string,
++): Map<string, string> {
++  const map = new Map<string, string>();
++  for (const [alias, model] of Object.entries(config.models ?? {})) {
++    if (!isRecord(model) || alias.startsWith(ENV_OVERLAY_PREFIX)) continue;
++    if (nonEmptyString(model['provider']) !== providerId) continue;
++    if (model['oauth'] !== undefined) continue;
++    const modelId = nonEmptyString(model['name']) ?? nonEmptyString(model['model']);
++    if (modelId !== undefined && !map.has(modelId)) {
++      map.set(modelId, alias);
++    }
++  }
++  return map;
++}
++
++async function fetchCatalog(
++  modelsUrl: string,
++  apiKey: string,
++  userAgent: string | undefined,
++  options: TreeRouterRefreshOptions,
++): Promise<readonly unknown[]> {
++  if (CONTROL_CHARS.test(apiKey)) {
++    throw new Error('the API key contains control characters (such as a line break)');
++  }
++  const headers: Record<string, string> = {
++    Accept: 'application/json',
++    Authorization: `Bearer ${apiKey}`,
++  };
++  if (userAgent !== undefined) headers['User-Agent'] = userAgent;
++  const fetchImpl = options.fetchImpl ?? fetch;
++  const responseTimeout = new AbortController();
++  const timer = setTimeout(() => {
++    responseTimeout.abort(new DOMException('The catalog request timed out.', 'TimeoutError'));
++  }, options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
++  let response: Response;
++  try {
++    response = await fetchImpl(modelsUrl, {
++      headers,
++      redirect: 'error',
++      signal: AbortSignal.any([
++        AbortSignal.timeout(options.deadlineMs ?? DEFAULT_DEADLINE_MS),
++        responseTimeout.signal,
++      ]),
++    });
++  } catch (error) {
++    // oxlint-disable-next-line preserve-caught-error -- the cause can carry the API key; its text is kept, redacted
++    throw new Error(withoutKey(errorMessage(error), apiKey));
++  } finally {
++    clearTimeout(timer);
++  }
++  if (!response.ok) {
++    throw new Error(
++      withoutKey(await readApiErrorMessage(response, `HTTP ${response.status}`), apiKey),
++    );
++  }
++  let text: string;
++  try {
++    text = await response.text();
++  } catch (error) {
++    // oxlint-disable-next-line preserve-caught-error -- the cause can carry the API key; its text is kept, redacted
++    throw new Error(withoutKey(errorMessage(error), apiKey));
++  }
++  let body: unknown;
++  try {
++    body = JSON.parse(text) as unknown;
++  } catch {
++    throw new Error('the response is not valid JSON');
++  }
++  const entries = isRecord(body) && Array.isArray(body['data']) ? body['data'] : undefined;
++  if (entries === undefined) throw new Error('the response has no data list');
++  return entries;
++}
++
++function withoutKey(message: string, apiKey: string): string {
++  return message.split(apiKey).join('[redacted]');
++}
+diff --git a/packages/oauth/test/treerouter.test.ts b/packages/oauth/test/treerouter.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d6b7302f0cd600c81f392dd70904cbe948fb0a7
+--- /dev/null
++++ b/packages/oauth/test/treerouter.test.ts
+@@ -0,0 +1,399 @@
++import { afterEach, describe, expect, it, vi } from 'vitest';
++
++import type { ManagedKimiConfigShape } from '../src/managed-kimi-code';
++import { refreshProviderModels, type RefreshProviderHost } from '../src/refreshProviderModels';
++import {
++  PINNED_FABLE_MODEL_ID,
++  TREEROUTER_API_KEY_ENV,
++  buildTreeRouterAlias,
++  formatTreeRouterDisplayName,
++  isTreeRouterChatModel,
++  isTreeRouterProvider,
++  parseTreeRouterCatalog,
++  refreshTreeRouterModels,
++  treeRouterModelsUrl,
++  type TreeRouterRefreshOptions,
++} from '../src/treerouter';
++
++const treeRouterFault = vi.hoisted(() => ({ error: undefined as Error | undefined }));
++
++vi.mock('../src/treerouter', async (importOriginal) => {
++  const actual = await importOriginal<typeof import('../src/treerouter')>();
++  return {
++    ...actual,
++    refreshTreeRouterModels: async (
++      ...args: Parameters<typeof actual.refreshTreeRouterModels>
++    ) => {
++      if (treeRouterFault.error !== undefined) throw treeRouterFault.error;
++      return actual.refreshTreeRouterModels(...args);
++    },
++  };
++});
++
++const TREEROUTER_BASE = 'https://treerouter.example.test/v1';
++const MODELS_URL = `${TREEROUTER_BASE}/models`;
++const KEY = 'test-treerouter-key-secret';
++
++const SAMPLE_CATALOG = [
++  {
++    id: 'claude-fable-5',
++    object: 'model',
++    owned_by: 'claude',
++    supported_endpoint_types: ['anthropic', 'openai'],
++  },
++  {
++    id: 'claude-fable-5-1',
++    object: 'model',
++    owned_by: 'claude',
++    supported_endpoint_types: ['anthropic', 'openai'],
++  },
++  {
++    id: 'claude-fable-5-2',
++    object: 'model',
++    owned_by: 'claude',
++    supported_endpoint_types: ['anthropic', 'openai'],
++  },
++  {
++    id: 'claude-opus-5-5',
++    object: 'model',
++    owned_by: 'claude',
++    supported_endpoint_types: ['anthropic', 'openai'],
++  },
++  {
++    id: 'claude-haiku-4-5-20251001',
++    object: 'model',
++    owned_by: 'claude',
++    supported_endpoint_types: ['anthropic', 'openai'],
++  },
++  {
++    id: 'gpt-6.1-sol',
++    object: 'model',
++    owned_by: 'openai',
++    supported_endpoint_types: ['openai'],
++  },
++  {
++    id: 'dall-e-3',
++    object: 'model',
++    owned_by: 'openai',
++    supported_endpoint_types: ['image-generation', 'openai'],
++  },
++  {
++    id: 'grok-imagine-video',
++    object: 'model',
++    owned_by: 'xai',
++    supported_endpoint_types: ['video-generation'],
++  },
++  {
++    id: 'text-embedding-3-large',
++    object: 'model',
++    owned_by: 'openai',
++    supported_endpoint_types: ['openai'],
++  },
++];
++
++interface Call {
++  readonly url: string;
++  readonly init: RequestInit;
++}
++
++function recordingFetch(
++  respond: () => Response | Promise<Response> = () => Response.json({ data: SAMPLE_CATALOG }),
++): { readonly calls: Call[]; readonly fetchImpl: typeof fetch } {
++  const calls: Call[] = [];
++  const fetchImpl = (async (url: string, init: RequestInit) => {
++    calls.push({ url, init });
++    return respond();
++  }) as typeof fetch;
++  return { calls, fetchImpl };
++}
++
++function makeHost(initial: ManagedKimiConfigShape): {
++  readonly host: RefreshProviderHost;
++  readonly current: () => ManagedKimiConfigShape;
++  readonly setConfig: ReturnType<
++    typeof vi.fn<(patch: ManagedKimiConfigShape) => Promise<ManagedKimiConfigShape>>
++  >;
++} {
++  let state = structuredClone(initial);
++  const setConfig = vi.fn(async (patch: ManagedKimiConfigShape) => {
++    state = { ...state, ...patch };
++    return structuredClone(state);
++  });
++  return {
++    host: {
++      getConfig: async () => structuredClone(state),
++      removeProvider: vi.fn(async () => structuredClone(state)),
++      setConfig,
++      resolveOAuthToken: vi.fn(async () => ''),
++      userAgent: 'customkimi-test/1.0',
++    },
++    current: () => structuredClone(state),
++    setConfig,
++  };
++}
++
++function baseConfig(models: Record<string, unknown> = {}): ManagedKimiConfigShape {
++  return {
++    providers: {
++      treerouter: {
++        type: 'openai',
++        baseUrl: TREEROUTER_BASE,
++        apiKeyEnv: TREEROUTER_API_KEY_ENV,
++      },
++      other: {
++        type: 'openai',
++        baseUrl: 'https://other.example.test/v1',
++        apiKeyEnv: 'OTHER_API_KEY',
++      },
++    },
++    models,
++  } as unknown as ManagedKimiConfigShape;
++}
++
++afterEach(() => {
++  treeRouterFault.error = undefined;
++  vi.unstubAllEnvs();
++  vi.unstubAllGlobals();
++});
++
++describe('treeRouterModelsUrl', () => {
++  it('appends /v1/models or /models and rejects invalid URLs', () => {
++    expect(treeRouterModelsUrl('https://treerouter.example.test/v1')).toBe(
++      'https://treerouter.example.test/v1/models',
++    );
++    expect(treeRouterModelsUrl('https://treerouter.example.test/v1/')).toBe(
++      'https://treerouter.example.test/v1/models',
++    );
++    expect(treeRouterModelsUrl('https://treerouter.example.test')).toBe(
++      'https://treerouter.example.test/v1/models',
++    );
++    expect(treeRouterModelsUrl('https://treerouter.example.test/v1?x=1')).toBeUndefined();
++    expect(treeRouterModelsUrl('ftp://treerouter.example.test/v1')).toBeUndefined();
++    expect(treeRouterModelsUrl('not-a-url')).toBeUndefined();
++  });
++});
++
++describe('isTreeRouterProvider', () => {
++  it('matches TREEROUTER_API_KEY, treerouter provider ids, and treerouter hosts', () => {
++    expect(isTreeRouterProvider('custom', { apiKeyEnv: TREEROUTER_API_KEY_ENV })).toBe(true);
++    expect(isTreeRouterProvider('treerouter', { apiKeyEnv: 'OTHER_KEY' })).toBe(true);
++    expect(isTreeRouterProvider('my-tr', { baseUrl: 'https://treerouter.ai/v1' })).toBe(true);
++    expect(isTreeRouterProvider('my-tr', { baseUrl: 'https://treerouter.com/v1' })).toBe(true);
++    expect(isTreeRouterProvider('other', { baseUrl: 'https://other.example.test/v1' })).toBe(false);
++  });
++});
++
++describe('isTreeRouterChatModel and parseTreeRouterCatalog', () => {
++  it('filters out non-chat models and pins claude-fable-5-2 first', () => {
++    expect(isTreeRouterChatModel('claude-fable-5-2', ['anthropic', 'openai'])).toBe(true);
++    expect(isTreeRouterChatModel('dall-e-3', ['image-generation', 'openai'])).toBe(false);
++    expect(isTreeRouterChatModel('grok-imagine-video', ['video-generation'])).toBe(false);
++    expect(isTreeRouterChatModel('text-embedding-3-large', ['openai'])).toBe(false);
++    expect(isTreeRouterChatModel('gemini-3.8-flash-tts', ['gemini'])).toBe(false);
++
++    const parsed = parseTreeRouterCatalog(SAMPLE_CATALOG);
++    expect(parsed.map((entry) => entry.id)).toEqual([
++      'claude-fable-5-2',
++      'claude-fable-5-1',
++      'claude-fable-5',
++      'claude-opus-5-5',
++      'claude-haiku-4-5-20251001',
++      'gpt-6.1-sol',
++    ]);
++  });
++
++  it('formats readable TreeRouter display names', () => {
++    expect(formatTreeRouterDisplayName('claude-fable-5-2')).toBe('Claude Fable 5.2 (TreeRouter)');
++    expect(formatTreeRouterDisplayName('claude-fable-5-1')).toBe('Claude Fable 5.1 (TreeRouter)');
++    expect(formatTreeRouterDisplayName('claude-fable-5')).toBe('Claude Fable 5 (TreeRouter)');
++    expect(formatTreeRouterDisplayName('claude-haiku-4-5-20251001')).toBe(
++      'Claude Haiku 4.5 20251001 (TreeRouter)',
++    );
++    expect(formatTreeRouterDisplayName('gpt-6.1-sol')).toBe('GPT-6.1 Sol (TreeRouter)');
++  });
++});
++
++describe('buildTreeRouterAlias', () => {
++  it('routes Claude models over anthropic protocol with adaptive thinking and GPT models over provider default', () => {
++    const fable = buildTreeRouterAlias('treerouter', 'openai', {
++      id: PINNED_FABLE_MODEL_ID,
++      supportedEndpointTypes: ['anthropic', 'openai'],
++    });
++    expect(fable).toEqual({
++      provider: 'treerouter',
++      protocol: 'anthropic',
++      model: 'claude-fable-5-2',
++      displayName: 'Claude Fable 5.2 (TreeRouter)',
++      maxContextSize: 1_000_000,
++      maxOutputSize: 128_000,
++      capabilities: ['tool_use', 'image_in', 'thinking', 'always_thinking'],
++      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
++      defaultEffort: 'high',
++      adaptiveThinking: true,
++    });
++
++    const gpt = buildTreeRouterAlias('treerouter', 'openai', {
++      id: 'gpt-6.1-sol',
++      supportedEndpointTypes: ['openai'],
++    });
++    expect(gpt['protocol']).toBeUndefined();
++    expect(gpt['provider']).toBe('treerouter');
++    expect(gpt['maxContextSize']).toBe(1_000_000);
++  });
++});
++
++describe('refreshTreeRouterModels', () => {
++  it('fetches chat models, pins claude-fable-5-2 at top, preserves existing aliases, and is idempotent', async () => {
++    const initial = baseConfig({
++      'other/existing': {
++        provider: 'other',
++        model: 'existing-model',
++        maxContextSize: 128_000,
++      },
++      'treerouter/claude-fable-5-2': {
++        provider: 'treerouter',
++        protocol: 'anthropic',
++        model: 'claude-fable-5-2',
++        displayName: 'Claude Fable 5.2 (TreeRouter)',
++        maxContextSize: 1_000_000,
++        maxOutputSize: 128_000,
++        capabilities: ['tool_use', 'image_in', 'thinking', 'always_thinking'],
++        supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
++        defaultEffort: 'high',
++        adaptiveThinking: true,
++      },
++    });
++    const { host, current, setConfig } = makeHost(initial);
++    const { calls, fetchImpl } = recordingFetch();
++    const options: TreeRouterRefreshOptions = {
++      fetchImpl,
++      env: { [TREEROUTER_API_KEY_ENV]: KEY },
++    };
++
++    const result = await refreshTreeRouterModels(host, initial, options);
++
++    expect(calls).toHaveLength(1);
++    expect(calls[0]?.url).toBe(MODELS_URL);
++    expect((calls[0]?.init.headers as Record<string, string>)['Authorization']).toBe(`Bearer ${KEY}`);
++    expect(calls[0]?.init.redirect).toBe('error');
++
++    expect(result.failed).toEqual([]);
++    expect(result.unchanged).toEqual([]);
++    expect(result.changed).toEqual([{ providerId: 'treerouter', added: 5 }]);
++    expect(setConfig).toHaveBeenCalledTimes(1);
++
++    const modelKeys = Object.keys(current().models ?? {});
++    expect(modelKeys[0]).toBe('treerouter/claude-fable-5-2');
++    expect(modelKeys).toContain('other/existing');
++    expect(modelKeys).toContain('treerouter/claude-fable-5-1');
++    expect(modelKeys).toContain('treerouter/claude-fable-5');
++    expect(modelKeys).toContain('treerouter/claude-opus-5-5');
++    expect(modelKeys).toContain('treerouter/gpt-6.1-sol');
++    expect(modelKeys).not.toContain('treerouter/dall-e-3');
++    expect(modelKeys).not.toContain('treerouter/grok-imagine-video');
++    expect(modelKeys).not.toContain('treerouter/text-embedding-3-large');
++
++    const second = await refreshTreeRouterModels(host, current(), options);
++    expect(second.failed).toEqual([]);
++    expect(second.changed).toEqual([]);
++    expect(second.unchanged).toEqual(['treerouter']);
++    expect(setConfig).toHaveBeenCalledTimes(1);
++  });
++
++  it('skips silently when TREEROUTER_API_KEY is unset', async () => {
++    const initial = baseConfig();
++    const { host, setConfig } = makeHost(initial);
++    const { calls, fetchImpl } = recordingFetch();
++
++    const result = await refreshTreeRouterModels(host, initial, {
++      fetchImpl,
++      env: {},
++    });
++
++    expect(result.changed).toEqual([]);
++    expect(result.unchanged).toEqual([]);
++    expect(result.failed).toEqual([]);
++    expect(calls).toHaveLength(0);
++    expect(setConfig).not.toHaveBeenCalled();
++  });
++
++  it('skips providers with model_source static', async () => {
++    const initial = baseConfig();
++    (initial.providers['treerouter'] as Record<string, unknown>)['modelSource'] = 'static';
++    const { host, setConfig } = makeHost(initial);
++    const { calls, fetchImpl } = recordingFetch();
++
++    const result = await refreshTreeRouterModels(host, initial, {
++      fetchImpl,
++      env: { [TREEROUTER_API_KEY_ENV]: KEY },
++    });
++
++    expect(result.changed).toEqual([]);
++    expect(result.unchanged).toEqual([]);
++    expect(result.failed).toEqual([]);
++    expect(calls).toHaveLength(0);
++    expect(setConfig).not.toHaveBeenCalled();
++  });
++
++  it('redacts the API key from error messages and refuses control characters', async () => {
++    const initial = baseConfig();
++    const { host } = makeHost(initial);
++
++    const httpError = await refreshTreeRouterModels(host, initial, {
++      fetchImpl: (async () =>
++        new Response(JSON.stringify({ error: { message: `bad token ${KEY}` } }), {
++          status: 401,
++          headers: { 'Content-Type': 'application/json' },
++        })) as typeof fetch,
++      env: { [TREEROUTER_API_KEY_ENV]: KEY },
++    });
++    expect(httpError.failed).toHaveLength(1);
++    expect(httpError.failed[0]?.provider).toBe('treerouter');
++    expect(httpError.failed[0]?.reason).not.toContain(KEY);
++    expect(httpError.failed[0]?.reason).toContain('[redacted]');
++
++    const badKey = await refreshTreeRouterModels(host, initial, {
++      fetchImpl: vi.fn() as unknown as typeof fetch,
++      env: { [TREEROUTER_API_KEY_ENV]: 'bad\nkey' },
++    });
++    expect(badKey.failed).toHaveLength(1);
++    expect(badKey.failed[0]?.reason).toContain('control characters');
++  });
++
++  it('runs during refreshProviderModels(scope=all), skips scope=oauth, and isolates throws', async () => {
++    vi.stubEnv(TREEROUTER_API_KEY_ENV, KEY);
++    const initial: ManagedKimiConfigShape = {
++      providers: {
++        treerouter: {
++          type: 'openai',
++          baseUrl: TREEROUTER_BASE,
++          apiKeyEnv: TREEROUTER_API_KEY_ENV,
++        },
++      },
++      models: {},
++    } as unknown as ManagedKimiConfigShape;
++    const { host, current } = makeHost(initial);
++    const { calls, fetchImpl } = recordingFetch();
++    vi.stubGlobal('fetch', fetchImpl);
++
++    const oauthOnly = await refreshProviderModels(host, { scope: 'oauth' });
++    expect(oauthOnly.changed).toEqual([]);
++    expect(calls).toHaveLength(0);
++
++    const allResult = await refreshProviderModels(host, { scope: 'all' });
++    expect(allResult.failed).toEqual([]);
++    expect(allResult.changed).toEqual([
++      {
++        providerId: 'treerouter',
++        providerName: 'treerouter',
++        added: 6,
++        removed: 0,
++      },
++    ]);
++    expect(Object.keys(current().models ?? {})[0]).toBe('treerouter/claude-fable-5-2');
++
++    treeRouterFault.error = new Error('boom');
++    const faultResult = await refreshProviderModels(host, { scope: 'all' });
++    expect(faultResult.failed).toEqual([{ provider: 'treerouter', reason: 'boom' }]);
++  });
++});
+-- 
+2.50.1 (Apple Git-155)

@@ -6,7 +6,7 @@
 # Kimi's own auto-updater. It runs whatever build the npm link points at, so
 # --rollback keeps working. OPENROUTER_MANAGEMENT_KEY is deliberately NOT
 # exported: Kimi reads it from the Keychain itself.
-for key in CLOSEROUTER_API_KEY SEVENAPI_API_KEY OPENROUTER_API_KEY MUSE_FORWARDER_KEY GEMINI_FORWARDER_KEY; do
+for key in CLOSEROUTER_API_KEY SEVENAPI_API_KEY OPENROUTER_API_KEY TREEROUTER_API_KEY MUSE_FORWARDER_KEY GEMINI_FORWARDER_KEY; do
   eval "val=\${$key:-}"
   if [ -z "$val" ]; then
     val="$(security find-generic-password -a "$USER" -s "$key" -w 2>/dev/null || true)"

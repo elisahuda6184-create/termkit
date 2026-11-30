@@ -1,11 +1,11 @@
 # termkit setup for Windows.
 #
 # Installs kimi.exe for the current user (no admin needed), asks for the
-# CloseRouter and 7api API keys (either one can be skipped) and prepares
+# CloseRouter, 7api and TreeRouter API keys (any can be skipped) and prepares
 # ~/.kimi-code. Run it through "Install.cmd" / "Uninstall.cmd".
 #
 # Non-interactive use (CI):
-#   setup.ps1 -NoPrompt [-CloseRouterKey <key>] [-SevenApiKey <key>] [-SkipKeyCheck]
+#   setup.ps1 -NoPrompt [-CloseRouterKey <key>] [-SevenApiKey <key>] [-TreeRouterKey <key>] [-SkipKeyCheck]
 #   setup.ps1 -Uninstall -NoPrompt [-RemoveKeys]
 # A key that is omitted or empty keeps the saved one; '-' removes it.
 
@@ -15,6 +15,7 @@ param(
   [switch]$NoPrompt,
   [string]$CloseRouterKey = '',
   [string]$SevenApiKey = '',
+  [string]$TreeRouterKey = '',
   [switch]$SkipKeyCheck,
   [switch]$RemoveKeys,
   [switch]$PauseAtEnd
@@ -28,6 +29,7 @@ $ExePath = Join-Path $InstallDir 'kimi.exe'
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\termkit'
 $StaticMarker = '# termkit-setup: no CloseRouter key'
 $SevenApiDefaultModel = '7api/gpt-6-astra'
+$TreeRouterDefaultModel = 'treerouter/claude-fable-5-2'
 $CloseRouterProviders = @('providers.closerouter', 'providers.closerouter-anthropic')
 
 function Say([string]$Text) { Write-Host "   $Text" }
@@ -371,8 +373,10 @@ function Install-Termkit {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   $null = Resolve-ApiKey 'CloseRouter' 'CLOSEROUTER_API_KEY' 'https://api.closerouter.dev/v1/credits' $CloseRouterKey
   $null = Resolve-ApiKey '7api' 'SEVENAPI_API_KEY' 'https://7api.st/v1/models' $SevenApiKey
+  $null = Resolve-ApiKey 'TreeRouter' 'TREEROUTER_API_KEY' 'https://treerouter.ai/v1/models' $TreeRouterKey
   $hasCloseRouter = [bool](Get-EffectiveEnv 'CLOSEROUTER_API_KEY')
   $hasSevenApi = [bool](Get-EffectiveEnv 'SEVENAPI_API_KEY')
+  $hasTreeRouter = [bool](Get-EffectiveEnv 'TREEROUTER_API_KEY')
 
   Step 'Installing kimi.exe'
   New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
@@ -413,8 +417,8 @@ function Install-Termkit {
   $created = $false
   if (Test-Path -LiteralPath $configPath) {
     $existing = [System.IO.File]::ReadAllText($configPath)
-    if ($existing -notmatch '(?m)^\s*\[providers\.closerouter\]' -and $existing -notmatch '(?m)^\s*\[providers\.7api\]') {
-      Warn "$configPath has no CloseRouter or 7api providers (probably from the official Kimi)."
+    if ($existing -notmatch '(?m)^\s*\[providers\.closerouter\]' -and $existing -notmatch '(?m)^\s*\[providers\.7api\]' -and $existing -notmatch '(?m)^\s*\[providers\.treerouter\]') {
+      Warn "$configPath has no CloseRouter, 7api or TreeRouter providers (probably from the official Kimi)."
       if (Confirm-Choice '   Replace it with the termkit config? A backup is kept.') {
         $backup = "$configPath.bak-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
         Copy-Item -LiteralPath $configPath -Destination $backup
@@ -435,6 +439,9 @@ function Install-Termkit {
   if ($created -and -not $hasCloseRouter -and $hasSevenApi) {
     Set-DefaultModel $configPath $SevenApiDefaultModel
     Ok "Default model: $SevenApiDefaultModel (no CloseRouter key). Switch any time with /model."
+  } elseif ($created -and -not $hasCloseRouter -and -not $hasSevenApi -and $hasTreeRouter) {
+    Set-DefaultModel $configPath $TreeRouterDefaultModel
+    Ok "Default model: $TreeRouterDefaultModel (TreeRouter key only). Switch any time with /model."
   }
   Update-CloseRouterRefresh $configPath (-not $hasCloseRouter)
   Disable-AutoUpdate $kimiHome
@@ -459,7 +466,7 @@ function Install-Termkit {
     Warn 'New terminals would start that one. Remove it (for an npm install: npm uninstall -g @moonshot-ai/kimi-code),'
     Warn "or start termkit with its full path: $ExePath"
   }
-  if (-not $hasCloseRouter -and -not $hasSevenApi) {
+  if (-not $hasCloseRouter -and -not $hasSevenApi -and -not $hasTreeRouter) {
     Warn 'No API key is set, so kimi cannot reach any model yet. Run Install.cmd again to add one.'
   }
 
@@ -495,10 +502,10 @@ function Uninstall-Termkit {
   Ok 'Removed it from PATH and from Installed apps.'
 
   Step 'API keys'
-  $savedKeys = @('CLOSEROUTER_API_KEY', 'SEVENAPI_API_KEY') | Where-Object { Get-UserEnv $_ }
+  $savedKeys = @('CLOSEROUTER_API_KEY', 'SEVENAPI_API_KEY', 'TREEROUTER_API_KEY') | Where-Object { Get-UserEnv $_ }
   if (-not $savedKeys) {
     Say 'No saved keys.'
-  } elseif ($RemoveKeys -or (Confirm-Choice '   Also delete your saved CloseRouter / 7api keys?')) {
+  } elseif ($RemoveKeys -or (Confirm-Choice '   Also delete your saved CloseRouter / 7api / TreeRouter keys?')) {
     foreach ($name in $savedKeys) { Set-UserEnv $name '' }
     Ok 'Keys deleted.'
   } else {
